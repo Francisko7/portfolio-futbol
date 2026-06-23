@@ -1,0 +1,10 @@
+# Carpetas generadas por quarto al renderizar - no son código fuente,
+# se regeneran con quarto render/preview wn cualquier maquina
+_site/
+.quarto/
+
+# Estado local de Rstudio - especifico de mi sesion, no del proyecto
+.Rproj.user/
+.Rhistory
+.RData
+.Ruserdata

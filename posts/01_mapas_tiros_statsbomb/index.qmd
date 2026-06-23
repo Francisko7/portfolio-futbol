@@ -1,0 +1,267 @@
+## Introducción
+
+El análisis de tiros es una de las puertas de entrada clásicas al análisis 
+de datos de fútbol: combina ubicación espacial, calidad de la ocasión (xG) 
+y resultado final en una sola visualización. En este primer post construyo, 
+paso a paso y con R, un mapa de tiros de la **final de la Champions League 
+2018/19** entre Tottenham Hotspur y Liverpool, usando los datos abiertos de 
+StatsBomb.
+
+El objetivo no es solo mostrar el gráfico final, sino documentar el proceso 
+completo: desde localizar el partido correcto dentro del open data, hasta 
+desempaquetar las coordenadas y construir el campo de fútbol con `ggplot2` 
+capa por capa.
+---
+title: "Mapas de tiro con R y datos de StatsBomb open data"
+format: html
+author: "Francisco Robleda"
+date: "2026-6-18"
+---
+
+## Exploración de Datos disponibles
+
+```{r}
+#| echo: true 
+#| message: false
+
+# ======================================
+# BLOQUE 1: Cargar paquetes necesarios
+# ======================================
+
+# StatsBombR: Acceso a datos open data de StatsBomb
+# tidyverse: colección de paquetes para la manipulación
+# y visualización de datos(incluye dplyr y ggplot2)
+library(StatsBombR)
+library(tidyverse)
+
+
+```
+## ¿Que competiciones están disponibles?
+
+```{r}
+#| echo: true
+#| message: false
+
+#============================================
+#BLOQUE 2: Consultar competicones disponibles
+#============================================
+
+#FreeCompetitions() descarga la tabla completa de
+#competicones del open data de StatsBomb desde GitHub.
+#No necesita credenciales son datos publicos y gratuitos.
+
+competiciones <- FreeCompetitions()
+
+#Filtramos solo Champions League para localizar 
+#El competition_id y season_id que necesitamos
+
+competiciones %>%
+  filter(competition_name == "Champions League") %>%
+  select(competition_id, season_id,
+         competition_name, season_name)
+
+
+```
+
+
+
+## Localizando la final dentro de la temporada 2018/2019
+
+```{r}
+
+#| echo: true
+#| message: false
+
+# ================================================
+# BLOQUE: 3 Partidos de la Champions 2018/2019
+# ================================================
+
+#FreeMatches() necesita la tabla de competiciones
+#ya filtrada (no el id suelto) porque internamente
+#usa varias columnas de esa fila para construir 
+#la URL de descarga correcta
+
+partidos <- FreeMatches(competiciones %>%
+    filter(competition_id == 16, season_id == 4))
+
+# Mostramos solo lo necesario para identificar
+# visualmente la final : equipo, fecha y match_id
+
+partidos %>%
+  select(match_id, match_date,
+         home_team.home_team_name,
+         away_team.away_team_name
+    
+  )
+
+```
+
+## Aislando el partido: la final
+
+```{r}
+
+#| echo: true
+#| message: false
+
+#===========================================
+# BLOQUE 4: Extraer el match_id de la final
+#===========================================
+
+# Filtramos explícitamente por los dos equipos para
+# quedarnos con una única fila, y extraemos solo el
+# valor númerico de match_id(no la tabla completa)
+
+final_partido <- partidos %>%
+  filter(home_team.home_team_name == "Tottenham Hotspur",
+         away_team.away_team_name == "Liverpool")
+  
+  
+
+final_partido
+```
+
+
+
+## Desgargando los eventos del partido
+
+```{r}
+#| echo: true
+#| message: false
+
+#=================================================
+# BLOQUE 5: Descargar eventos del partido
+#=================================================
+
+# get.matchFree() descarga TODOS los eventos del
+# partido indicado: pases, tiros, regates, fatas....
+# Recibe un match_id numérico simple, por eso usamos
+# pull()  en el chuck anterior en vez de select()
+
+eventos <- get.matchFree(final_partido)
+
+# Verificamos la forma del resultado: cúantas filas
+# (eventos) y columnas (atributo por evento) tenemos
+
+dim(eventos)
+
+```
+
+
+## Explorando la estructura del evento
+```{r}
+
+#| echo: true
+#| message: false
+
+#===============================================
+# BLOQUE 6: Explorar columnas disponibles
+#===============================================
+
+# Vista compacta: nombre, tipo y muestra de valores
+# de cada columna. Con 120m columnas, mejor truncar
+# la salida a las primeras filas representativas
+glimpse(eventos)
+
+```
+
+
+
+## Filtrando los tiros del partido
+```{r}
+#| echo: true
+#| message: false
+
+#===============================================
+# BLOQUE 7: Aislar los tiros
+#===============================================
+
+#de las 3165 filas totales, nos quedamos solo con
+# las que tienen type.name == "Shot".
+tiros <- eventos %>%
+  filter(type.name == "Shot")
+
+dim(tiros)
+
+```
+
+## Desempaquetando las coordenadas de cada tiro
+```{r}
+#| echo: true
+#| message: false
+
+# =============================================
+# BLOQUE 8: Separar location en columnas x / y
+# =============================================
+
+tiros <- tiros %>%
+  unnest_wider(location, names_sep = "_") %>%
+  rename(x = location_1, y = location_2)
+
+tiros %>%
+  select(player.name, x, y, shot.statsbomb_xg, shot.outcome.name)
+```
+
+```{r}
+#| echo: true
+#| message: false
+
+# =============================================
+# BLOQUE 9, 10 y 11: Campo de fútbol + tiros
+# =============================================
+
+angulos <- seq(0, 2 * pi, length.out = 100)
+circulo_central <- data.frame(
+  x = 60 + 10 * cos(angulos),
+  y = 40 + 10 * sin(angulos)
+)
+
+ggplot() +
+  geom_rect(aes(xmin = 0, xmax = 120, ymin = 0, ymax = 80),
+            fill = "white", color = "black") +
+  geom_segment(aes(x = 60, xend = 60, y = 0, yend = 80),
+               color = "black") +
+  geom_path(data = circulo_central, aes(x = x, y = y),
+            color = "black") +
+  geom_rect(aes(xmin = 102, xmax = 120, ymin = 18, ymax = 62),
+            fill = NA, color = "black") +
+  geom_rect(aes(xmin = 0, xmax = 18, ymin = 18, ymax = 62),
+            fill = NA, color = "black") +
+  geom_rect(aes(xmin = 114, xmax = 120, ymin = 30, ymax = 50),
+            fill = NA, color = "black") +
+  geom_rect(aes(xmin = 0, xmax = 6, ymin = 30, ymax = 50),
+            fill = NA, color = "black") +
+  geom_point(data = tiros,
+             aes(x = x, y = y,
+                 size = shot.statsbomb_xg,
+                 color = shot.outcome.name),
+             alpha = 0.7) +
+  coord_fixed() +
+  labs(title = "Mapa de tiros — Final de la Champions League 2018/19",
+       subtitle = "Tottenham Hotspur vs Liverpool",
+       size = "xG",
+       color = "Resultado")
+```
+
+## Interpretación
+
+El mapa confirma varias cosas que ya sabíamos del partido, lo cual es una 
+buena señal de que el pipeline de datos es correcto: todos los tiros se 
+concentran en un mismo lado del campo (StatsBomb normaliza la dirección de 
+ataque), y el tiro de mayor xG —visible como el punto más grande, de color 
+correspondiente a gol— se sitúa muy cerca del segundo palo, coincidiendo 
+con el segundo gol del partido.
+
+Más allá de la anécdota, este ejercicio deja una lección de fondo: un 
+gráfico de aspecto profesional no requiere herramientas complejas ni datos 
+de pago. Con datos abiertos, `ggplot2` y entender bien la estructura de 
+los datos, se puede llegar a un resultado analítico sólido.
+
+En el próximo post, daré el salto a Python y `pandas` para construir una 
+tabla comparativa de rendimiento de jugadores.
+## Fuente de datos
+
+Los datos utilizados en este post provienen del [open data de StatsBomb](https://github.com/statsbomb/open-data), 
+liberado bajo licencia de uso público para fines de investigación y 
+divulgación. Por favor, [visita su media pack](https://statsbomb.com/media-pack/) 
+si vas a reutilizar su logo o necesitas más información sobre el uso 
+correcto de sus datos.
